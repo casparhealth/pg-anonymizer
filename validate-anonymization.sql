@@ -77,7 +77,33 @@ DECLARE
     ['user_agents.user_agent',                 'SELECT count(*) FROM user_agents WHERE user_agent <> ''Mozilla/5.0 (anonymised)'''],
     ['video_session_attendees.join_url',       'SELECT count(*) FROM video_session_attendees WHERE join_url <> ''https://example.com/anonymised'''],
     ['announcements.attachment_token',         'SELECT count(*) FROM announcements WHERE attachment_token IS NOT NULL'],
-    ['announcements.original_filename',        'SELECT count(*) FROM announcements WHERE original_filename <> ''document.pdf''']
+    ['announcements.original_filename',        'SELECT count(*) FROM announcements WHERE original_filename <> ''document.pdf'''],
+    -- Second audit: encoded job payloads, address lines, saved searches.
+    ['background_jobs.payload',                'SELECT count(*) FROM background_jobs WHERE payload <> ''{}'''],
+    ['addresses.line',                         'SELECT count(*) FROM addresses WHERE line <> ''Anonymised address 1'''],
+    ['therapy_schedules.location',             'SELECT count(*) FROM (SELECT 1 FROM therapy_schedules WHERE location <> ''Therapy room'' LIMIT 1) t'],
+    ['announcements.ransack_params (search terms)', 'SELECT count(*) FROM announcements WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(ransack_params) = ''object'' THEN ransack_params ELSE ''{}'' END) k WHERE k ~* ''(name|email|caspar_id)'')'],
+    ['clinic_documents.file',                  'SELECT count(*) FROM (SELECT 1 FROM clinic_documents WHERE file !~ ''^anonymised-[0-9a-f]{16}'' LIMIT 1) t'],
+    ['therapy_schedules.details',              'SELECT count(*) FROM (SELECT 1 FROM therapy_schedules WHERE details IS NOT NULL LIMIT 1) t'],
+    ['download_batches.params (file search)',  'SELECT count(*) FROM download_batches WHERE jsonb_typeof(params::jsonb -> ''q'') = ''object'' AND EXISTS (SELECT 1 FROM jsonb_object_keys(params::jsonb -> ''q'') k WHERE k ~ ''_cont(_any)?$'')'],
+    -- Non-public schemas.
+    ['cis.accounts.email',                     'SELECT count(*) FROM cis.accounts WHERE email::text !~* ''@example\.(com|net|org)$'' AND email::text !~* current_setting(''anon.email_plus_re'') AND email::text <> current_setting(''anon.admin_email'')'],
+    ['cis.account_identities.uid/info',        'SELECT count(*) FROM cis.account_identities WHERE uid !~ ''^[0-9a-f]{48}$'' OR info IS NOT NULL'],
+    ['cis.staff_accounts.name',                'SELECT count(*) FROM cis.staff_accounts WHERE name IS NOT NULL'],
+    -- Tables whose rows are not dumped (EXCLUDE_TABLE_DATA in pg-anonymizer.sh) must be empty.
+    ['salesforce.account (no rows)',           'SELECT count(*) FROM (SELECT 1 FROM salesforce.account LIMIT 1) t'],
+    ['salesforce.opportunity (no rows)',       'SELECT count(*) FROM (SELECT 1 FROM salesforce.opportunity LIMIT 1) t'],
+    ['salesforce.opportunitylineitem (no rows)','SELECT count(*) FROM (SELECT 1 FROM salesforce.opportunitylineitem LIMIT 1) t'],
+    ['salesforce.patient__c (no rows)',        'SELECT count(*) FROM (SELECT 1 FROM salesforce.patient__c LIMIT 1) t'],
+    ['oidc.oauth2_access (no rows)',           'SELECT count(*) FROM (SELECT 1 FROM oidc.oauth2_access LIMIT 1) t'],
+    ['oidc.oauth2_refresh (no rows)',          'SELECT count(*) FROM (SELECT 1 FROM oidc.oauth2_refresh LIMIT 1) t'],
+    ['oidc.oauth2_code (no rows)',             'SELECT count(*) FROM (SELECT 1 FROM oidc.oauth2_code LIMIT 1) t'],
+    ['oidc.oauth2_oidc (no rows)',             'SELECT count(*) FROM (SELECT 1 FROM oidc.oauth2_oidc LIMIT 1) t'],
+    ['oidc.oauth2_pkce (no rows)',             'SELECT count(*) FROM (SELECT 1 FROM oidc.oauth2_pkce LIMIT 1) t'],
+    ['oidc.jwk (no rows)',                     'SELECT count(*) FROM (SELECT 1 FROM oidc.jwk LIMIT 1) t'],
+    ['oidc.failed_auth_attempts (no rows)',    'SELECT count(*) FROM (SELECT 1 FROM oidc.failed_auth_attempts LIMIT 1) t'],
+    ['cis.account_jwt_refresh_keys (no rows)', 'SELECT count(*) FROM (SELECT 1 FROM cis.account_jwt_refresh_keys LIMIT 1) t'],
+    ['cis.permissions_staff_sessions (no rows)','SELECT count(*) FROM (SELECT 1 FROM cis.permissions_staff_sessions LIMIT 1) t']
   ];
   n bigint;
   failed int := 0;
@@ -85,7 +111,7 @@ BEGIN
   FOR i IN 1 .. array_length(checks, 1) LOOP
     BEGIN
       EXECUTE checks[i][2] INTO n;
-    EXCEPTION WHEN undefined_table THEN
+    EXCEPTION WHEN undefined_table OR invalid_schema_name THEN
       -- Table not in this schema version (e.g. an older dump): nothing to check.
       RAISE NOTICE 'skip (table not present): %', checks[i][1];
       CONTINUE;

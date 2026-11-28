@@ -85,6 +85,43 @@ module.exports = {
   nullOrUserAgent: (v) => (isNull(v) ? v : "Mozilla/5.0 (anonymised)"),
   // Unique per clinic (index_patients_on_clinic_id_and_pkey), so it must stay unique.
   nullOrRandomKey: (v) => (isNull(v) ? v : crypto.randomBytes(8).toString("hex")),
+  nullOrAddressLine: (v) => (isNull(v) ? v : "Anonymised address 1"),
+  nullOrLocation: (v) => (isNull(v) ? v : "Therapy room"),
+  // Saved patient-list filters: drop the free-text search terms (name/email/ID search), keep the rest.
+  stripSearchTerms: (v) => {
+    if (isNull(v)) return v;
+    try {
+      const src = JSON.parse(fromCopy(v));
+      if (!src || typeof src !== "object" || Array.isArray(src)) return v;
+      for (const k of Object.keys(src)) {
+        if (/(name|email|caspar_id)/i.test(k)) delete src[k];
+      }
+      return toCopy(JSON.stringify(src));
+    } catch (e) {
+      return "{}";
+    }
+  },
+  // Generated document file names contain patient names: keep only the extension.
+  anonymisedFilename: (v) => {
+    if (isNull(v)) return v;
+    const m = /\.([A-Za-z0-9]{1,8})$/.exec(v);
+    return `anonymised-${crypto.randomBytes(8).toString("hex")}${m ? "." + m[1] : ""}`;
+  },
+  // Batch-download parameters: drop the file name search term (q.file_cont), keep the date filters.
+  stripFileSearch: (v) => {
+    if (isNull(v)) return v;
+    try {
+      const src = JSON.parse(fromCopy(v));
+      if (src && typeof src.q === "object" && src.q !== null) {
+        for (const k of Object.keys(src.q)) {
+          if (/_cont(_any)?$/.test(k)) delete src.q[k];
+        }
+      }
+      return toCopy(JSON.stringify(src));
+    } catch (e) {
+      return "{}";
+    }
+  },
   // NOT NULL columns that held names or prod links.
   eventName: () => "Therapy session",
   exampleUrl: () => "https://example.com/anonymised",

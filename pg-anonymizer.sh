@@ -16,11 +16,24 @@ echo "### RUN ANONYMIZER ###"
 echo ""
 export PG_URL="postgres://$PGUSER:$PGPASSWORD@$PGHOST:5432/$PGDATABASE"
 export PG_DB_FILE_NAME="$PGDATABASE-anon-$DATE_TIME.sql";
-time npx pg-anonymizer $PG_URL \
+# Tables that stage does not need: their structure is dumped, their rows are not
+# (CRM copy, login sessions/tokens, signing keys, auth keys and staff sessions).
+EXCLUDE_TABLE_DATA=(
+  'salesforce.*'
+  'oidc.oauth2_*'
+  'oidc.jwk'
+  'oidc.failed_auth_attempts'
+  'cis.account_*_keys'
+  'cis.permissions_staff_sessions'
+)
+PG_DUMP_ARGS=()
+for t in "${EXCLUDE_TABLE_DATA[@]}"; do PG_DUMP_ARGS+=("--exclude-table-data=$t"); done
+time npx pg-anonymizer \
   --configFile faker.config \
   --extension extensions.js \
   --fakerLocale de \
-  --output $PG_DB_FILE_NAME
+  --output $PG_DB_FILE_NAME \
+  -- "$PG_URL" "${PG_DUMP_ARGS[@]}"
 
 ## 4 Close DB connections
 echo "### CLOSE CONNECTIONS TO THE DB ###"
